@@ -17,6 +17,8 @@ DEFAULT_BACKGROUND = ROOT / "assets" / "rings.mp4"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 THREADS = min(8, os.cpu_count() or 4)
 LOOP_IMAGES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
+INTERVIEW_SHARES = (60, 70, 75, 50)
+DEFAULT_INTERVIEW_SHARE = 50
 
 
 @dataclass(frozen=True)
@@ -156,7 +158,7 @@ def _ass_time(seconds):
     return f"{hrs}:{mins:02}:{cs // 100:02}.{cs % 100:02}"
 
 
-def _write_subtitles(path, words, clip, width, height, split):
+def _write_subtitles(path, words, clip, width, height):
     font = round(width * 0.081)
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -182,7 +184,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if end - start < 0.025:
             continue
         size = min(font, round(width * 1.24 / len(label)))
-        position = rf"{{\pos({width // 2},{split + round(height * 0.005)})\fs{size}\fscx90\fscy90\t(0,75,\fscx100\fscy100)}}"
+        position = rf"{{\pos({width // 2},{height // 2})\fs{size}\fscx90\fscy90\t(0,75,\fscx100\fscy100)}}"
         lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Main,,0,0,0,,{position}{label}\n")
     path.write_text(header + "".join(lines), encoding="utf-8")
 
@@ -198,10 +200,13 @@ def _scale(width, height, fit):
 
 
 def render(source, background, output, clip, words, *, fit=False,
-           captions=True, width=1080, progress=lambda amount: None, cancelled=lambda: None):
+           captions=True, width=1080, interview_share=DEFAULT_INTERVIEW_SHARE,
+           progress=lambda amount: None, cancelled=lambda: None):
+    if interview_share not in INTERVIEW_SHARES:
+        raise ValueError("Выбери одно из доступных соотношений интервью и фона.")
     duration = clip.end - clip.start
     height = width * 16 // 9
-    split = round(height * 0.473 / 2) * 2
+    split = round(height * interview_share / 200) * 2
     background = background or DEFAULT_BACKGROUND
     if not any(s["codec_type"] == "video" for s in probe(background)["streams"]):
         raise ValueError("Фон должен быть видео или изображением.")
@@ -211,7 +216,7 @@ def render(source, background, output, clip, words, *, fit=False,
         bottom = _scale(width, height - split, False)
         stacked = f"[0:V:0]{top}[top];[1:v:0]{bottom}[bottom];[top][bottom]vstack=shortest=1"
         if captions:
-            _write_subtitles(Path(subtitles_dir) / "words.ass", words, clip, width, height, split)
+            _write_subtitles(Path(subtitles_dir) / "words.ass", words, clip, width, height)
             stacked += ",ass=words.ass"
         image_bg = background.suffix.lower() in LOOP_IMAGES
         loop = ["-loop", "1", "-framerate", "30"] if image_bg else ["-stream_loop", "-1"]
@@ -252,7 +257,8 @@ def render(source, background, output, clip, words, *, fit=False,
     return output
 
 
-def export_batch(source, background, folder, clips, words, fit, captions, progress, cancelled):
+def export_batch(source, background, folder, clips, words, fit, captions, progress, cancelled,
+                 *, interview_share=DEFAULT_INTERVIEW_SHARE):
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="export-", dir=folder) as batch:
         staging = Path(batch)
@@ -260,7 +266,7 @@ def export_batch(source, background, folder, clips, words, fit, captions, progre
             title = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", clip.title).strip(" .")[:80].rstrip(" .")
             output = staging / f"{index:02} — {title or 'Клип'}.mp4"
             message = f"Экспорт {index}/{len(clips)} · {clip.title}"
-            render(source, background, output, clip, words, fit=fit, captions=captions,
+            render(source, background, output, clip, words, fit=fit, captions=captions, interview_share=interview_share,
                    progress=lambda percent: progress(message, ((index - 1) * 100 + percent) / len(clips)),
                    cancelled=cancelled)
             while True:

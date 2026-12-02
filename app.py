@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from downloads import download_background, download_interview, video_url
 
 from media import (
-    Clip, HIDDEN, ROOT, RUNTIME, export_batch, interview_duration, parse_time,
+    Clip, DEFAULT_INTERVIEW_SHARE, HIDDEN, INTERVIEW_SHARES, ROOT, RUNTIME, export_batch, interview_duration, parse_time,
     render, timestamp, tool, transcribe, validate_clip,
 )
 from stories import select_clips
@@ -47,10 +47,10 @@ class Editor:
         icon = ROOT / "assets" / "app.ico"
         if os.name == "nt" and icon.is_file():
             self.window.iconbitmap(default=str(icon))
-        height = min(810, self.window.winfo_screenheight() - 85)
+        height = min(845, self.window.winfo_screenheight() - 85)
         width = min(1120, self.window.winfo_screenwidth() - 60)
         self.window.geometry(f"{width}x{height}")
-        self.window.minsize(min(975, width), min(685, height))
+        self.window.minsize(min(975, width), min(720, height))
         self.busy = False
         self.closing = False
         self.stop_event = threading.Event()
@@ -72,6 +72,7 @@ class Editor:
         self.count = tk.IntVar(value=8)
         self.fit = tk.BooleanVar(value=False)
         self.captions = tk.BooleanVar(value=True)
+        self.interview_share = tk.IntVar(value=DEFAULT_INTERVIEW_SHARE)
         self.title = tk.StringVar()
         self.start = tk.StringVar()
         self.end = tk.StringVar()
@@ -110,6 +111,13 @@ class Editor:
                         bordercolor=YELLOW, lightcolor=YELLOW, darkcolor=YELLOW)
         style.map("Accent.TButton", background=[("disabled", SURFACE), ("active", "#F8E297")],
                   foreground=[("disabled", "#747D8C")])
+        style.layout("Share.TRadiobutton", style.layout("TButton"))
+        style.configure("Share.TRadiobutton", background=SURFACE, foreground=TEXT, bordercolor=EDGE,
+                        lightcolor=SURFACE, darkcolor=SURFACE, padding=(10, 5), anchor="center")
+        style.map("Share.TRadiobutton", background=[("selected", YELLOW), ("active", "#343E52")],
+                  foreground=[("selected", "#181407"), ("disabled", "#747D8C")],
+                  bordercolor=[("selected", YELLOW)], lightcolor=[("selected", YELLOW)],
+                  darkcolor=[("selected", YELLOW)])
         style.configure("TEntry", padding=(7, 5), insertcolor=TEXT)
         style.configure("TCombobox", padding=(5, 4), arrowcolor=TEXT)
         style.map("TCombobox", fieldbackground=[("readonly", SURFACE)], foreground=[("readonly", TEXT)])
@@ -164,7 +172,7 @@ class Editor:
                     ).grid(row=1, column=5, sticky="ew", padx=(8, 0))
 
         options = ttk.Frame(frame)
-        options.pack(fill="x", pady=9)
+        options.pack(fill="x", pady=(9, 5))
         self._button(options, "Найти истории", self.analyze, accent=True,
                      enabled=lambda: bool(self.source.get() or self.source_field.get().strip())).pack(side="left")
         ttk.Label(options, text="Язык").pack(side="left", padx=(17, 6))
@@ -176,9 +184,17 @@ class Editor:
         count = ttk.Spinbox(options, textvariable=self.count, from_=1, to=30, width=4)
         count.pack(side="left")
         self.guarded.append(count)
-        fit = ttk.Checkbutton(options, text="Весь кадр интервью", variable=self.fit)
+        layout = ttk.Frame(frame)
+        layout.pack(fill="x", pady=(0, 9))
+        ttk.Label(layout, text="Интервью / фон").pack(side="left", padx=(0, 10))
+        for share in INTERVIEW_SHARES:
+            button = ttk.Radiobutton(layout, text=f"{share}/{100 - share}", variable=self.interview_share,
+                                     value=share, style="Share.TRadiobutton")
+            button.pack(side="left", padx=(0, 5))
+            self.guarded.append(button)
+        fit = ttk.Checkbutton(layout, text="Весь кадр интервью", variable=self.fit)
         fit.pack(side="right", padx=(13, 0))
-        captions = ttk.Checkbutton(options, text="Субтитры по словам", variable=self.captions)
+        captions = ttk.Checkbutton(layout, text="Субтитры по словам", variable=self.captions)
         captions.pack(side="right")
         self.guarded.extend((fit, captions))
 
@@ -599,12 +615,14 @@ class Editor:
             return
         clip = self.clips[self._selected()]
         source, background, duration, language, words, fit, captions = self._context()
+        interview_share = self.interview_share.get()
 
         def task():
             recognized = words or (transcribe(source, duration, language, self._report, self._check_stop) if captions else [])
             sample = replace(clip, end=min(clip.end, clip.start + 10))
             output = Path(self.preview_folder.name) / "preview.mp4"
             render(source, background, output, sample, recognized, fit=fit, captions=captions, width=540,
+                   interview_share=interview_share,
                    progress=lambda percent: self._report("Собираю превью монтажа", 62 + 0.38 * percent),
                    cancelled=self._check_stop)
             return output, recognized
@@ -627,6 +645,7 @@ class Editor:
             return
         folder = Path(directory)
         source, background, duration, language, words, fit, captions = self._context()
+        interview_share = self.interview_share.get()
         clips = [self.clips[key] for key in self.table.get_children() if key in self.checked]
         self.last_folder = folder
 
@@ -636,6 +655,7 @@ class Editor:
             exports = list(export_batch(
                 source, background, folder, clips, recognized, fit, captions,
                 lambda text, amount: self._report(text, base + (100 - base) * amount / 100), self._check_stop,
+                interview_share=interview_share,
             ))
             return exports, recognized
 
