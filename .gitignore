@@ -1,0 +1,5 @@
+.runtime/
+demo/
+Готовые клипы/
+__pycache__/
+*.pyc
